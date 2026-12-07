@@ -191,6 +191,16 @@ def _step_towards(view: View, dist):
     return jnp.where(costs.min() < FAR, jnp.argmin(costs), STAY).astype(jnp.int32)
 
 
+def steps_next_to_other(view: View):
+    """bool[4]: move ``a`` would take the seat onto a free cell next to the other player."""
+    free = _free_floor(view)
+    out = []
+    for a in range(4):
+        cell = view.pos + MOVE_DELTAS[a]
+        out.append(_at(free, cell, False) & (jnp.abs(cell - view.other_pos).sum() == 1))
+    return jnp.stack(out)
+
+
 def go_interact(view: View, targets, usable=None):
     """The move that brings the seat to a cell in ``targets`` and interacts with it.
 

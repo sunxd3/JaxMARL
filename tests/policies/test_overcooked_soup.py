@@ -11,7 +11,8 @@ from jaxmarl import make
 from jaxmarl.environments.overcooked_v2.common import DynamicObject
 from jaxmarl.policies import rollout, type_posterior, uniform_population
 from jaxmarl.policies.overcooked_v2.common import decode
-from jaxmarl.policies.overcooked_v2.soup import make_population
+from jaxmarl.policies.overcooked_v2.events import blocked
+from jaxmarl.policies.overcooked_v2.soup import CAUTION_LEVELS, make_population
 
 
 def _env(max_steps=400):
@@ -92,6 +93,26 @@ def test_a_player_with_an_idle_partner_still_delivers(w_ingredient, w_plate):
         env.agents[1]: one(w_ingredient=w_ingredient, w_plate=w_plate),
     }
     assert _soups(env, seats) >= 3
+
+
+def test_caution_avoids_blocks_and_still_delivers():
+    """Measured when this was written (8 episodes of 400 steps, two flex players):
+    blocked moves 7.7%, 1.9% and 0.6%, and 8.4, 8.2 and 7.2 soups, from reckless to cautious."""
+    env = _env()
+    population = make_population(env, roles=["flex"], cautions=list(CAUTION_LEVELS))
+    rates = []
+    for name in population.names:
+        seats = {seat: population.only(name) for seat in env.agents}
+
+        def run(key):
+            traj = rollout(env, seats, key, 400)
+            return jax.vmap(blocked)(traj.state, traj.action).mean()
+
+        keys = jax.random.split(jax.random.PRNGKey(0), 8)
+        rates.append(float(jax.jit(jax.vmap(run))(keys).mean()))
+        assert _soups(env, seats) >= 5, name
+    reckless, slightly, cautious = rates
+    assert reckless > 2 * slightly > 4 * cautious, rates
 
 
 def test_uniform_players_do_not():

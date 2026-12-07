@@ -29,6 +29,13 @@ def _soup(env):
     return {seat: population for seat in env.agents}
 
 
+def _soup_caution(env):
+    population = soup.make_population(
+        env, roles=["flex"], cautions=list(soup.CAUTION_LEVELS)
+    )
+    return {seat: population for seat in env.agents}
+
+
 def _reciprocity(env):
     population = reciprocity.make_population(env)
     return {seat: population for seat in env.agents}
@@ -36,6 +43,7 @@ def _reciprocity(env):
 
 CASES = [
     ("overcooked_v2/soup", _overcooked, _soup),
+    ("overcooked_v2/soup_caution", _overcooked, _soup_caution),
     ("overcooked_v2/uniform", _overcooked, _uniform),
     ("coin_game/reciprocity", _coin_game, _reciprocity),
     ("coin_game/uniform", _coin_game, _uniform),

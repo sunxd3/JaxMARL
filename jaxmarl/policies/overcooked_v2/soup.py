@@ -21,6 +21,11 @@ the errand stops being useful; this is its only memory.
 A plate fetched before the soup is cooking is put down on a counter while the pot still needs
 ingredients that nobody is bringing, and fetched from there once there is soup.
 
+*Caution*: a move that would take the player onto a cell next to the other player is replaced
+by standing still with probability ``caution``.  A reckless player (0) only avoids the other
+player's own cell; a cautious one waits until the other has moved away.  Every player plans
+the same path, so caution leaves evidence only when the two players are close.
+
 On top of that, every type stands still with probability ``rho`` and moves uniformly at random
 with probability ``eps``.
 
@@ -47,6 +52,7 @@ from jaxmarl.policies.overcooked_v2.common import (
     holds_plate,
     pot_contents,
     step_aside,
+    steps_next_to_other,
 )
 
 FETCH_INGREDIENT, FETCH_PLATE, KEEP_CLEAR = 0, 1, 2
@@ -61,6 +67,9 @@ class SoupParams:
     w_plate: jax.Array  # weight on fetching a plate when free
     rho: jax.Array  # probability of standing still
     eps: jax.Array  # probability of a uniformly random move
+    caution: (
+        jax.Array
+    )  # probability of waiting instead of stepping next to the other player
 
 
 class SoupMem(NamedTuple):
@@ -179,6 +188,8 @@ class SoupPolicy(Policy):
         intended = jnp.where(
             free_hands, free_probs, jax.nn.one_hot(full_move, NUM_ACTIONS)
         )
+        wait = params.caution * steps_next_to_other(v) * intended[:4]
+        intended = intended.at[:4].add(-wait).at[STAY].add(wait.sum())
 
         probs = (
             (1.0 - params.rho - params.eps) * intended
@@ -203,15 +214,33 @@ SOUP_TYPES = {
 }
 
 
-def make_population(env, eps: float = 0.03) -> Population:
-    """The soup types with a uniform prior.
+CAUTION_LEVELS = {
+    "reckless": 0.0,  # only avoids the other player's own cell
+    "slightly_cautious": 0.4,
+    "cautious": 0.8,  # below 1, so two cautious players cannot wait for each other forever
+}
 
-    The types are chosen so that the partner's type changes what the other seat should do:
-    two runners or two platers deliver nothing, while a runner and a plater work well
-    together, and a lazy partner leaves most of the work to you.
+
+def make_population(env, eps: float = 0.03, roles=None, cautions=None) -> Population:
+    """Soup types with a uniform prior.
+
+    By default, the four roles in ``SOUP_TYPES``, all reckless.  The roles are chosen so that
+    the partner's role changes what the other seat should do: two runners or two platers
+    deliver nothing, while a runner and a plater work well together, and a lazy partner
+    leaves most of the work to you.
+
+    With ``cautions`` (names from ``CAUTION_LEVELS``), every role is crossed with every
+    caution level, and the types are named ``"role/caution"``, such as ``"flex/cautious"``.
     """
-    names = tuple(SOUP_TYPES)
-    table = jnp.array([SOUP_TYPES[name] for name in names])
+    roles = tuple(SOUP_TYPES) if roles is None else tuple(roles)
+    if cautions is None:
+        pairs = [(role, None) for role in roles]
+        names = roles
+    else:
+        pairs = [(role, c) for role in roles for c in cautions]
+        names = tuple(f"{role}/{c}" for role, c in pairs)
+    table = jnp.array([SOUP_TYPES[role] for role, _ in pairs])
+    caution = jnp.array([0.0 if c is None else CAUTION_LEVELS[c] for _, c in pairs])
     k = len(names)
     return Population(
         policy=SoupPolicy(env),
@@ -220,6 +249,7 @@ def make_population(env, eps: float = 0.03) -> Population:
             w_plate=table[:, 1],
             rho=table[:, 2],
             eps=jnp.full((k,), eps),
+            caution=caution,
         ),
         probs=jnp.full((k,), 1.0 / k),
         names=names,

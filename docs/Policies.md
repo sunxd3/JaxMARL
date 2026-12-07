@@ -4,7 +4,7 @@
 
 | Family | Env | Types |
 | --- | --- | --- |
-| `overcooked_v2.soup` | Overcooked-V2, full view, 2 players | runner, plater, flex, lazy |
+| `overcooked_v2.soup` | Overcooked-V2, full view, 2 players | runner, plater, flex, lazy; optionally × reckless, slightly_cautious, cautious |
 | `coin_game.reciprocity` | Coin Game | cooperator, defector, tit_for_tat, grim |
 
 ![Soup players: a runner and a plater](imgs/policies_overcooked.gif){ width=240px }
@@ -60,6 +60,40 @@ obs, state = env.reset(jax.random.PRNGKey(0))  # env.agents == ["agent_0"]
 truth = env.seat_state(state, "agent_1")  # type_idx and next-move logp, for evaluation
 ```
 
+## Cautious players
+
+`make_population(env, roles=..., cautions=...)` crosses soup roles with caution levels, named like `"flex/cautious"`. A cautious player stands still instead of stepping next to the other player, with probability 0, 0.4 or 0.8. On `cramped_room`, two flex players block each other on 7.7%, 1.9% and 0.6% of moves from reckless to cautious, and all three levels deliver soup.
+
+## Observers
+
+An observer is a `Policy` whose memory is its belief about the seats it watches. `predict` returns a `Judgment` per watched seat: the next move's log-probabilities, traits on fixed response scales (such as caution), the chance the next move is blocked, and the surprise at the last move. Each observer is a hypothesis about how a mind judges others, and its `params` are the knobs fitted to a subject.
+
+```python
+import jax
+from jaxmarl import make
+from jaxmarl.policies import rollout
+from jaxmarl.policies.observe import EXACT, BayesObserver, name_readout, watch
+from jaxmarl.policies.overcooked_v2 import events
+from jaxmarl.policies.overcooked_v2.soup import CAUTION_LEVELS, make_population
+
+env = make("overcooked_v2", layout="cramped_room", max_steps=60)
+pop = make_population(env, roles=["flex", "lazy"], cautions=list(CAUTION_LEVELS))
+seats = {seat: pop for seat in env.agents}
+traj = rollout(env, seats, jax.random.PRNGKey(0), 60)
+
+observer = BayesObserver(
+    env, seats,
+    readout={"caution": name_readout(pop.names, 1, tuple(CAUTION_LEVELS))},
+    expected_blocked=events.expected_blocked,
+)
+judged = watch(observer, EXACT, env, traj)  # {seat: Judgment}, each with a leading [T] axis
+```
+
+- `BayesObserver` with `BayesParams(retention, beta)`: Bayes over a population. `EXACT` is the exact posterior of `type_posterior`, computed online; `retention < 1` forgets and `beta` weighs evidence.
+- `overcooked_v2.cue.CueObserver` with `CueParams(prior_count, sharpness)`: judges caution from how much more a player waits when 2 steps from the other player than when far from it.
+- `watch` runs any observer as a spectator over a recorded run. Seated observers are not built yet.
+- `python -m jaxmarl.policies.overcooked_v2.recovery` checks that the observers can be told apart from caution ratings (model recovery).
+
 ## Add a policy family
 
 Subclass `Policy`, write a `make_population(env)` that stacks the types' params, and add a case to `tests/policies/conftest.py`. The conformance tests then check that recorded probabilities are distributions, that `replay` reproduces them (rule 2), and that `FixedSeats` leaves the env unchanged.
@@ -91,5 +125,17 @@ Subclass `Policy`, write a `make_population(env)` that stacks the types' params,
         show_root_heading: true
 
 ::: jaxmarl.policies.posterior.replay
+    options:
+        show_root_heading: true
+
+::: jaxmarl.policies.observe.watch
+    options:
+        show_root_heading: true
+
+::: jaxmarl.policies.observe.BayesObserver
+    options:
+        show_root_heading: true
+
+::: jaxmarl.policies.observe.Judgment
     options:
         show_root_heading: true
